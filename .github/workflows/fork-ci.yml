@@ -20,6 +20,8 @@ jobs:
     # Playwright 1.58's browser dependencies support Ubuntu 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.12"
 
     steps:
       - name: Check out code
@@ -31,7 +33,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           enable-cache: true
 
