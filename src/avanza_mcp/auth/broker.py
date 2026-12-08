@@ -798,7 +798,10 @@ class AuthProcessBroker:
             response = self._decode_response(line)
             action = payload.get("action")
             if response.get("ok") is True:
-                if action in {"status", "health", "connect", "disconnect", "shutdown"}:
+                # "shutdown" is acknowledged with a bare {"ok": true} by the market
+                # and forum daemons; requiring a status here treated that clean
+                # reply as a protocol error and terminated the worker at once.
+                if action in {"status", "health", "connect", "disconnect"}:
                     if "status" not in response:
                         raise AuthWorkerOperationError("Invalid auth status from worker")
                 elif action in {"account", "market", "market_batch", "order_depth", "forum_post"}:

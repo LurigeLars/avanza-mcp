@@ -674,3 +674,31 @@ async def test_stop_after_shutdown_lets_worker_exit_cleanly():
     )
     await AuthProcessBroker._stop_process(process, grace=1.0)
     assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_market_daemon_bare_shutdown_ack_exits_without_terminate():
+    # The market daemon answers shutdown with {"ok": true}. Treating that as a
+    # bad frame killed it at once, and Windows logged exit code 1 (a fake crash).
+    broker = AuthProcessBroker(mode="persistent")
+    exited = asyncio.Event()
+
+    async def wait():
+        await exited.wait()
+        return 0
+
+    def close():
+        exited.set()
+
+    process = SimpleNamespace(
+        returncode=None,
+        stdin=SimpleNamespace(
+            write=lambda _: None, drain=AsyncMock(), is_closing=lambda: False, close=close
+        ),
+        stdout=SimpleNamespace(readline=AsyncMock(return_value=b'{"ok":true}\n')),
+        wait=wait,
+        terminate=lambda: pytest.fail("terminated a worker that acknowledged shutdown"),
+    )
+    broker._market_daemon = process
+    await broker._stop_market_daemon()
+    assert broker._market_daemon is None
