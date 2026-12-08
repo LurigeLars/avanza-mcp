@@ -820,9 +820,9 @@ async def _run_once(command: dict[str, Any]) -> None:
             return _order_depth_operation(request_auth, command)
         return _market_operation(request_auth, command)
 
-    async def relogin_and_emit() -> bool:
+    async def relogin_and_emit(expired: SessionMaterial | None = None) -> bool:
         """Replace an expired session by password login; emit and return True."""
-        session, code = await auto_login(store)
+        session, code = await auto_login(store, expired=expired)
         if session is None:
             if code is None:
                 return False
@@ -875,12 +875,12 @@ async def _run_once(command: dict[str, Any]) -> None:
         return
 
     if refreshed is None:
+        if await relogin_and_emit(expired=saved):
+            return
         try:
             await store.delete()
         except AuthStoreError:
             _emit({"ok": False, "code": "credential_store"})
-            return
-        if await relogin_and_emit():
             return
         if action == "health":
             _emit(_safe_status(AuthStatus(
@@ -906,12 +906,12 @@ async def _run_once(command: dict[str, Any]) -> None:
         result = await run_operation(refreshed)
 
         if result.get("code") == "auth_expired":
+            if await relogin_and_emit(expired=refreshed):
+                return
             try:
                 await store.delete()
             except AuthStoreError:
                 _emit({"ok": False, "code": "credential_store"})
-                return
-            if await relogin_and_emit():
                 return
 
     if action == "health":
@@ -987,12 +987,16 @@ async def _load_validated_market_session(
     if validation_error is not None:
         return None, validation_error
     if refreshed is None:
+        session, code = await auto_login(store, expired=saved)
+        if session is not None:
+            return session, None
+        if code is not None:
+            return None, code
         try:
             await store.delete()
         except AuthStoreError:
             return None, "credential_store"
-        session, code = await auto_login(store)
-        return (session, None) if session is not None else (None, code or "auth_expired")
+        return None, "auth_expired"
     if not _same_session_material(saved, refreshed):
         try:
             await store.save(refreshed)

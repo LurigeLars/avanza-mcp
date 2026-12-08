@@ -23,3 +23,6 @@ def _no_stored_password_login(monkeypatch, tmp_path):
     monkeypatch.setattr(
         password_login, "_backoff_path", lambda: tmp_path / "password-login-backoff.json"
     )
+    monkeypatch.setattr(
+        password_login, "_login_lock_path", lambda: tmp_path / "password-login.lock"
+    )

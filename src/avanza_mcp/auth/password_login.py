@@ -15,7 +15,10 @@ all worker processes, so a wrong password cannot trigger repeated attempts
 import asyncio
 import json
 import os
+import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -31,6 +34,7 @@ from .store import (
     CredentialBackend,
     cache_directory,
     create_credential_backend,
+    same_session,
 )
 
 _SERVICE = "avanza-mcp"
@@ -40,6 +44,8 @@ _MAX_RECORD_BYTES = 8 * 1024
 # Wrong credentials need the owner; anything else is retried soon.
 _INVALID_CREDENTIALS_BACKOFF_SECONDS = 6 * 60 * 60
 _OTHER_FAILURE_BACKOFF_SECONDS = 2 * 60
+# One login attempt may take up to 90 s; waiters give up a little after that.
+_LOGIN_LOCK_WAIT_SECONDS = 150.0
 
 
 class _CredentialRecord(BaseModel):
@@ -101,6 +107,74 @@ def _backoff_path() -> Path:
     return cache_directory() / "password-login-backoff.json"
 
 
+def _login_lock_path() -> Path:
+    return cache_directory() / "password-login.lock"
+
+
+class _LoginLockUnavailable(Exception):
+    pass
+
+
+def _try_lock(descriptor: int) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(descriptor: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+@asynccontextmanager
+async def _login_lock() -> AsyncIterator[None]:
+    """Let only one process at a time (re)check the session and log in.
+
+    Without it, every worker that sees the same expired session logs in on its
+    own, and with a wrong password several failed attempts reach Avanza before
+    the first one has written the backoff file.
+    """
+    path = _login_lock_path()
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        raise _LoginLockUnavailable from None
+    try:
+        deadline = time.monotonic() + _LOGIN_LOCK_WAIT_SECONDS
+        while not _try_lock(descriptor):
+            if time.monotonic() >= deadline:
+                raise _LoginLockUnavailable
+            await asyncio.sleep(0.5)
+        try:
+            yield
+        finally:
+            try:
+                _unlock(descriptor)
+            except OSError:
+                # Closing the descriptor below releases the lock anyway.
+                pass
+    finally:
+        os.close(descriptor)
+
+
 def read_backoff(path: Path | None = None, *, now: float | None = None) -> str | None:
     """Return the failure code while a previous failure still blocks retries."""
     path = path or _backoff_path()
@@ -152,9 +226,14 @@ async def login_with_credentials(credentials: LoginCredentials) -> SessionMateri
 async def auto_login(
     session_store,
     *,
+    expired: SessionMaterial | None = None,
     credential_store: LoginCredentialStore | None = None,
 ) -> tuple[SessionMaterial | None, str | None]:
     """Log in again when unattended login is configured.
+
+    ``expired`` is the session the caller found expired; it is deleted here,
+    under the login lock, only if it is still the stored one. A different
+    stored session means another process already logged in, and it is reused.
 
     Returns ``(session, None)`` on success, ``(None, None)`` when no login
     credentials are stored (callers keep their BankID behaviour), and
@@ -169,6 +248,23 @@ async def auto_login(
         return None, None
     if credentials is None:
         return None, None
+
+    try:
+        async with _login_lock():
+            return await _login_locked(session_store, credentials, expired)
+    except _LoginLockUnavailable:
+        return None, "password_login_busy"
+
+
+async def _login_locked(session_store, credentials, expired):
+    try:
+        current = await session_store.load()
+        if current is not None:
+            if expired is None or not same_session(current, expired):
+                return current, None
+            await session_store.delete()
+    except AuthStoreError:
+        return None, "credential_store"
 
     blocked = read_backoff()
     if blocked is not None:

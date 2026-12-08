@@ -32,6 +32,8 @@ _MESSAGES = {
     "unsupported_second_factor": "Kontot kräver en annan tvåfaktorsmetod än "
     "autentiseringsapp (TOTP). Aktivera 'Annan app för tvåfaktorsinloggning' hos Avanza.",
     "credential_store": "Windows Credential Manager gick inte att använda.",
+    "forbidden": "Avanza spärrade inloggningsförsöket tillfälligt. Vänta några minuter "
+    "och försök igen.",
 }
 
 

@@ -29,16 +29,24 @@ def _part_service(index: int) -> str:
     return f"{_SERVICE}/session-part-{index}"
 
 
+class _CorruptRecord(Exception):
+    """The stored session can never be read again (for example a cut-off save)."""
+
+
 def _parse_chunk_header(value: str) -> int:
     if not value.startswith(_CHUNK_HEADER):
         return 0
     try:
         count = int(value[len(_CHUNK_HEADER) :])
     except ValueError:
-        raise AuthStoreError from None
+        raise _CorruptRecord from None
     if not 2 <= count <= _MAX_CHUNKS:
-        raise AuthStoreError
+        raise _CorruptRecord
     return count
+
+
+def same_session(left: SessionMaterial, right: SessionMaterial) -> bool:
+    return _SessionRecord.from_session(left) == _SessionRecord.from_session(right)
 CREDENTIAL_STORE_UNAVAILABLE = (
     "The native credential store is unavailable. Ensure macOS Keychain, Windows "
     "Credential Manager, or Linux Secret Service is available and unlocked, then retry."
@@ -138,15 +146,18 @@ class KeyringSessionStore:
 
     async def load(self) -> SessionMaterial | None:
         async with self._locked():
-            payload = await self._read_payload()
-        if payload is None:
-            return None
-        if len(payload.encode("utf-8")) > _MAX_RECORD_BYTES:
-            raise AuthStoreError
-        try:
-            return _SessionRecord.model_validate_json(payload).to_session()
-        except (ValidationError, ValueError, TypeError):
-            raise AuthStoreError from None
+            try:
+                payload = await self._read_payload()
+                if payload is None:
+                    return None
+                if len(payload.encode("utf-8")) > _MAX_RECORD_BYTES:
+                    raise _CorruptRecord
+                return _SessionRecord.model_validate_json(payload).to_session()
+            except (_CorruptRecord, ValidationError, ValueError, TypeError):
+                # An unreadable record stays unreadable: drop it, so it reads as
+                # "not connected" and a new login (BankID or password) replaces it.
+                await self._delete_all(_MAX_CHUNKS)
+                return None
 
     async def save(self, session: SessionMaterial) -> None:
         payload = _SessionRecord.from_session(session).model_dump_json()
@@ -157,7 +168,10 @@ class KeyringSessionStore:
             for index in range(0, len(payload), _CHUNK_CHARS)
         ]
         async with self._locked():
-            previous = await self._chunk_count()
+            try:
+                previous = await self._chunk_count()
+            except _CorruptRecord:
+                previous = _MAX_CHUNKS
             if len(chunks) == 1:
                 await self._set(_SERVICE, _ACCOUNT, payload)
             else:
@@ -179,10 +193,11 @@ class KeyringSessionStore:
             )
             if current is None:
                 return
-            count = _parse_chunk_header(current)
-            await self._backend_call(self._backend.delete_password, _SERVICE, _ACCOUNT)
-            for index in range(count):
-                await self._delete_entry(_part_service(index))
+            try:
+                count = _parse_chunk_header(current)
+            except _CorruptRecord:
+                count = _MAX_CHUNKS
+            await self._delete_all(count)
             remaining = await self._backend_call(
                 self._backend.get_password, _SERVICE, _ACCOUNT
             )
@@ -202,9 +217,14 @@ class KeyringSessionStore:
                 self._backend.get_password, _part_service(index), _ACCOUNT
             )
             if part is None:
-                raise AuthStoreError
+                raise _CorruptRecord
             parts.append(part)
         return "".join(parts)
+
+    async def _delete_all(self, part_count: int) -> None:
+        await self._delete_entry(_SERVICE)
+        for index in range(part_count):
+            await self._delete_entry(_part_service(index))
 
     async def _chunk_count(self) -> int:
         head = await self._backend_call(self._backend.get_password, _SERVICE, _ACCOUNT)

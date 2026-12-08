@@ -36,6 +36,7 @@ SESSION_MODES = frozenset({"persistent", "memory_only", "one_shot"})
 
 _PIPE_LIMIT = 4 * 1024 * 1024
 _COMMAND_TIMEOUT = 90.0
+_SHUTDOWN_GRACE_SECONDS = 2.0
 _UI_RESPONSE_TIMEOUT = 10.0
 _MARKET_AUTH_FAILURE_BACKOFF_SECONDS = 60.0
 _FORBIDDEN_RESULT_KEYS = frozenset(
@@ -522,7 +523,7 @@ class AuthProcessBroker:
                     # Best-effort graceful logout: process termination below is the
                     # fallback if the worker cannot acknowledge shutdown.
                     pass
-                await self._stop_process(process)
+                await self._stop_process(process, grace=_SHUTDOWN_GRACE_SECONDS)
             self._daemon = None
 
         process = self._ui_process
@@ -639,7 +640,7 @@ class AuthProcessBroker:
             except AuthWorkerError:
                 # Best-effort graceful shutdown; force-stop below is the fallback.
                 pass
-            await self._stop_process(process)
+            await self._stop_process(process, grace=_SHUTDOWN_GRACE_SECONDS)
 
     def _live_forum_daemon(self) -> asyncio.subprocess.Process | None:
         process = self._forum_daemon
@@ -661,7 +662,7 @@ class AuthProcessBroker:
             except AuthWorkerError:
                 # Graceful forum shutdown is best-effort; process termination below is authoritative.
                 pass
-            await self._stop_process(process)
+            await self._stop_process(process, grace=_SHUTDOWN_GRACE_SECONDS)
 
     async def _ensure_daemon_locked(self) -> asyncio.subprocess.Process:
         process = self._live_daemon()
@@ -853,9 +854,23 @@ class AuthProcessBroker:
         raise AuthWorkerOperationError(str(code or "worker_error"))
 
     @staticmethod
-    async def _stop_process(process: asyncio.subprocess.Process) -> None:
+    async def _stop_process(
+        process: asyncio.subprocess.Process, *, grace: float = 0.0
+    ) -> None:
         if process.returncode is not None:
             return
+        if grace > 0:
+            # After "shutdown" the worker exits by itself within milliseconds.
+            # Terminating it at once makes Windows record exit code 1, which the
+            # lifecycle log cannot tell apart from a real crash.
+            if process.stdin is not None and not process.stdin.is_closing():
+                process.stdin.close()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=grace)
+                return
+            except TimeoutError:
+                # Did not exit in time: fall through to the forced stop below.
+                pass
         process.terminate()
         try:
             await asyncio.wait_for(process.wait(), timeout=3.0)
