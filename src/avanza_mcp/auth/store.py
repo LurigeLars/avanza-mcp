@@ -17,6 +17,28 @@ from ..client.bankid import SessionMaterial
 _SERVICE = "avanza-mcp"
 _ACCOUNT = "avanza-session-v1"
 _MAX_RECORD_BYTES = 64 * 1024
+# Windows Credential Manager caps one credential at 2560 bytes (UTF-16, so
+# 1280 characters). A verified session with all its cookies is larger, so it is
+# stored as a header entry plus numbered part entries, each well under the cap.
+_CHUNK_CHARS = 1000
+_CHUNK_HEADER = "chunks:"
+_MAX_CHUNKS = _MAX_RECORD_BYTES // _CHUNK_CHARS + 1
+
+
+def _part_service(index: int) -> str:
+    return f"{_SERVICE}/session-part-{index}"
+
+
+def _parse_chunk_header(value: str) -> int:
+    if not value.startswith(_CHUNK_HEADER):
+        return 0
+    try:
+        count = int(value[len(_CHUNK_HEADER) :])
+    except ValueError:
+        raise AuthStoreError from None
+    if not 2 <= count <= _MAX_CHUNKS:
+        raise AuthStoreError
+    return count
 CREDENTIAL_STORE_UNAVAILABLE = (
     "The native credential store is unavailable. Ensure macOS Keychain, Windows "
     "Credential Manager, or Linux Secret Service is available and unlocked, then retry."
@@ -116,9 +138,7 @@ class KeyringSessionStore:
 
     async def load(self) -> SessionMaterial | None:
         async with self._locked():
-            payload = await self._backend_call(
-                self._backend.get_password, _SERVICE, _ACCOUNT
-            )
+            payload = await self._read_payload()
         if payload is None:
             return None
         if len(payload.encode("utf-8")) > _MAX_RECORD_BYTES:
@@ -132,13 +152,23 @@ class KeyringSessionStore:
         payload = _SessionRecord.from_session(session).model_dump_json()
         if len(payload.encode("utf-8")) > _MAX_RECORD_BYTES:
             raise AuthStoreError
+        chunks = [
+            payload[index : index + _CHUNK_CHARS]
+            for index in range(0, len(payload), _CHUNK_CHARS)
+        ]
         async with self._locked():
-            await self._backend_call(
-                self._backend.set_password, _SERVICE, _ACCOUNT, payload
-            )
-            saved = await self._backend_call(
-                self._backend.get_password, _SERVICE, _ACCOUNT
-            )
+            previous = await self._chunk_count()
+            if len(chunks) == 1:
+                await self._set(_SERVICE, _ACCOUNT, payload)
+            else:
+                # Parts first, header last: a reader never sees a header that
+                # points at parts which are not written yet.
+                for index, chunk in enumerate(chunks):
+                    await self._set(_part_service(index), _ACCOUNT, chunk)
+                await self._set(_SERVICE, _ACCOUNT, f"{_CHUNK_HEADER}{len(chunks)}")
+            for index in range(len(chunks) if len(chunks) > 1 else 0, previous):
+                await self._delete_entry(_part_service(index))
+            saved = await self._read_payload()
         if saved != payload:
             raise AuthStoreError
 
@@ -149,12 +179,44 @@ class KeyringSessionStore:
             )
             if current is None:
                 return
+            count = _parse_chunk_header(current)
             await self._backend_call(self._backend.delete_password, _SERVICE, _ACCOUNT)
+            for index in range(count):
+                await self._delete_entry(_part_service(index))
             remaining = await self._backend_call(
                 self._backend.get_password, _SERVICE, _ACCOUNT
             )
         if remaining is not None:
             raise AuthStoreError
+
+    async def _read_payload(self) -> str | None:
+        head = await self._backend_call(self._backend.get_password, _SERVICE, _ACCOUNT)
+        if head is None:
+            return None
+        count = _parse_chunk_header(head)
+        if not count:
+            return head
+        parts = []
+        for index in range(count):
+            part = await self._backend_call(
+                self._backend.get_password, _part_service(index), _ACCOUNT
+            )
+            if part is None:
+                raise AuthStoreError
+            parts.append(part)
+        return "".join(parts)
+
+    async def _chunk_count(self) -> int:
+        head = await self._backend_call(self._backend.get_password, _SERVICE, _ACCOUNT)
+        return _parse_chunk_header(head) if head is not None else 0
+
+    async def _set(self, service: str, account: str, value: str) -> None:
+        await self._backend_call(self._backend.set_password, service, account, value)
+
+    async def _delete_entry(self, service: str) -> None:
+        if await self._backend_call(self._backend.get_password, service, _ACCOUNT) is None:
+            return
+        await self._backend_call(self._backend.delete_password, service, _ACCOUNT)
 
     async def _backend_call(self, function, *args):
         try:

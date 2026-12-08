@@ -160,3 +160,58 @@ def test_unsupported_or_unavailable_platform_fails_closed(monkeypatch):
     with pytest.raises(AuthStoreError) as caught:
         create_session_store()
     assert "sentinel" not in str(caught.value)
+
+
+class WinVaultLikeKeyring:
+    """Per-service entries with Windows Credential Manager's 1280-char cap."""
+
+    def __init__(self):
+        self.values = {}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        if len(password) > 1280:
+            raise OSError(1783, "CredWrite")
+        self.values[(service, username)] = password
+
+    def delete_password(self, service, username):
+        self.values.pop((service, username), None)
+
+
+def big_session(count):
+    return SessionMaterial(
+        tuple(
+            cookie(f"c{index}", "v" * 120, ".avanza.se", "/", discard=False)
+            for index in range(count)
+        ),
+        "t" * 200,
+    )
+
+
+async def test_large_session_is_split_under_windows_credential_cap(tmp_path):
+    backend = WinVaultLikeKeyring()
+    store = KeyringSessionStore(backend, lock_path=tmp_path / "session.lock")
+    await store.save(big_session(12))
+    assert all(len(value) <= 1280 for value in backend.values.values())
+    assert len(backend.values) > 2
+    loaded = await store.load()
+    assert [c.name for c in loaded._cookies] == [f"c{i}" for i in range(12)]
+
+    # Shrinking removes stale parts; deleting removes everything.
+    await store.save(big_session(1))
+    assert len(backend.values) == 1
+    await store.save(big_session(12))
+    await store.delete()
+    assert backend.values == {}
+    assert await store.load() is None
+
+
+async def test_missing_session_part_fails_closed(tmp_path):
+    backend = WinVaultLikeKeyring()
+    store = KeyringSessionStore(backend, lock_path=tmp_path / "session.lock")
+    await store.save(big_session(12))
+    backend.values.pop(("avanza-mcp/session-part-1", "avanza-session-v1"))
+    with pytest.raises(AuthStoreError):
+        await store.load()
