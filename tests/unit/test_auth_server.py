@@ -303,6 +303,20 @@ async def test_account_tool_surfaces_safe_session_validation_code():
             await client.call_tool("get_watchlists", {})
 
 
+async def test_account_tool_says_why_automatic_login_failed():
+    class LoginBroker(FakeBroker):
+        async def account(self, operation, arguments):
+            raise AuthWorkerOperationError("password_login_invalid_credentials")
+
+    async with Client(create_auth_server(LoginBroker())) as client:  # type: ignore[arg-type]
+        with pytest.raises(
+            ToolError,
+            match=r"AVANZA_AUTO_LOGIN_FAILED: Safe diagnostic: "
+            r"password_login_invalid_credentials\..*avanza-mcp-login-setup",
+        ):
+            await client.call_tool("get_watchlists", {})
+
+
 async def test_account_tool_surfaces_safe_server_validation_type():
     class ValidationBroker(FakeBroker):
         async def account(self, operation, arguments):

@@ -656,3 +656,21 @@ async def test_forum_post_delegates_exact_confirmed_payload(monkeypatch):
     finally:
         broker._forum_daemon = None
         await broker.aclose()
+
+
+@pytest.mark.asyncio
+async def test_stop_after_shutdown_lets_worker_exit_cleanly():
+    # Terminating right after "shutdown" made Windows log exit code 1 (a fake crash).
+    closed = []
+
+    async def wait():
+        return 0
+
+    process = SimpleNamespace(
+        returncode=None,
+        stdin=SimpleNamespace(is_closing=lambda: False, close=lambda: closed.append(True)),
+        wait=wait,
+        terminate=lambda: pytest.fail("terminated a worker that exits by itself"),
+    )
+    await AuthProcessBroker._stop_process(process, grace=1.0)
+    assert closed == [True]

@@ -1,5 +1,6 @@
 """Offline tests for unattended username/password/TOTP login."""
 
+import asyncio
 import json
 
 import httpx
@@ -122,6 +123,18 @@ async def test_wrong_password_is_invalid_credentials():
     assert "pw" not in str(error.value)
 
 
+async def test_forbidden_is_not_treated_as_wrong_password():
+    def handler(request):
+        return httpx.Response(403, json={})
+
+    client = PasswordLoginClient(_transport=httpx.MockTransport(handler))
+    with pytest.raises(PasswordLoginError) as error:
+        await client.login(creds())
+    await client.aclose()
+    # 403 is a block in front of the login: short backoff, not the 6 h lock.
+    assert error.value.code == "forbidden"
+
+
 async def test_non_totp_second_factor_is_refused():
     def handler(request):
         return httpx.Response(200, json={"twoFactorLogin": {"method": "SMS"}})
@@ -211,6 +224,54 @@ async def test_auto_login_saves_session_and_failure_backs_off(monkeypatch):
     assert session is fresh and code is None and store.saved is fresh
 
 
+async def test_concurrent_auto_logins_make_one_attempt(monkeypatch):
+    calls = []
+
+    async def wrong_password(credentials):
+        calls.append(credentials)
+        await asyncio.sleep(0.05)
+        raise PasswordLoginError("invalid_credentials")
+
+    monkeypatch.setattr(password_login, "login_with_credentials", wrong_password)
+    results = await asyncio.gather(*(
+        password_login.auto_login(SessionStore(), credential_store=CredStore(creds()))
+        for _ in range(4)
+    ))
+    # The others wait for the lock, then see the backoff instead of retrying.
+    assert len(calls) == 1
+    assert {code for _, code in results} == {"password_login_invalid_credentials"}
+
+
+async def test_auto_login_reuses_session_another_process_saved(monkeypatch):
+    expired = SessionMaterial((), "expired")
+    newer = SessionMaterial((), "newer")
+
+    async def must_not_login(credentials):
+        raise AssertionError("logged in although a fresh session was stored")
+
+    monkeypatch.setattr(password_login, "login_with_credentials", must_not_login)
+    store = SessionStore(newer)
+    assert await password_login.auto_login(
+        store, expired=expired, credential_store=CredStore(creds())
+    ) == (newer, None)
+    assert store.saved is newer and not store.deleted
+
+
+async def test_auto_login_deletes_only_the_expired_session(monkeypatch):
+    expired = SessionMaterial((), "expired")
+    fresh = SessionMaterial((), "fresh")
+
+    async def login(credentials):
+        return fresh
+
+    monkeypatch.setattr(password_login, "login_with_credentials", login)
+    store = SessionStore(SessionMaterial((), "expired"))
+    assert await password_login.auto_login(
+        store, expired=expired, credential_store=CredStore(creds())
+    ) == (fresh, None)
+    assert store.deleted and store.saved is fresh
+
+
 async def test_auto_login_treats_unreadable_store_as_unconfigured():
     class Broken:
         async def load(self):
@@ -234,7 +295,7 @@ async def test_run_once_replaces_expired_session_with_password_login(monkeypatch
             return {"ok": False, "code": "auth_expired"}
         return {"ok": True, "result": {"accounts": []}}
 
-    async def relogin(session_store):
+    async def relogin(session_store, **_):
         await session_store.save(fresh)
         return fresh, None
 
@@ -257,7 +318,7 @@ async def test_run_once_without_session_logs_in_when_configured(monkeypatch, cap
         assert request_auth.session is fresh
         return {"ok": True, "result": {"x": 1}}
 
-    async def relogin(session_store):
+    async def relogin(session_store, **_):
         await session_store.save(fresh)
         return fresh, None
 
@@ -271,7 +332,7 @@ async def test_run_once_without_session_logs_in_when_configured(monkeypatch, cap
 async def test_run_once_reports_login_failure_code(monkeypatch, capsys):
     store = SessionStore(None)
 
-    async def relogin(session_store):
+    async def relogin(session_store, **_):
         return None, "password_login_network"
 
     monkeypatch.setattr(worker, "create_session_store", lambda: store)
@@ -288,7 +349,7 @@ async def test_market_daemon_loader_relogs_after_expiry(monkeypatch):
     async def validate(session):
         return None, None
 
-    async def relogin(session_store):
+    async def relogin(session_store, **_):
         await session_store.save(fresh)
         return fresh, None
 

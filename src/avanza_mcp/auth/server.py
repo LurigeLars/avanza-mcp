@@ -111,6 +111,25 @@ def _safe_model_validation_diagnostic(error: Exception) -> str:
     return "value_error"
 
 
+def _password_login_message(code: str) -> str | None:
+    """Say why the unattended re-login failed, so the owner knows what to do."""
+    reason = code.removeprefix("password_login_")
+    if reason == code:
+        return None
+    # Codes are made by the worker, but keep them to plain safe identifiers.
+    if not (reason.replace("_", "").isalnum() and reason.isascii() and len(reason) <= 40):
+        reason = "failed"
+    if reason in {"invalid_credentials", "unsupported_second_factor"}:
+        advice = (
+            "Avanza rejected the stored login; automatic login is paused for 6 hours. "
+            "The owner must renew it with avanza-mcp-login-setup on the server computer, "
+            "or call connect_avanza and complete BankID."
+        )
+    else:
+        advice = "Retry in a few minutes, or call connect_avanza and complete BankID."
+    return f"AVANZA_AUTO_LOGIN_FAILED: Safe diagnostic: password_login_{reason}. {advice}"
+
+
 _SAFE_BROKER_DIAGNOSTICS = {
     "Could not start isolated auth worker": "broker_start_failed",
     "Auth worker is unavailable": "broker_unavailable",
@@ -209,6 +228,9 @@ def create_auth_server(broker: AuthProcessBroker | None = None) -> FastMCP:
                     raise ToolError(
                         f"{error_message} Safe diagnostic: exception_{exception_name}."
                     ) from None
+            login_message = _password_login_message(code)
+            if login_message is not None:
+                raise ToolError(login_message) from None
             session_code = _safe_session_diagnostic(code)
             if session_code is not None:
                 raise ToolError(

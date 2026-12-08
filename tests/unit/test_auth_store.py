@@ -104,10 +104,11 @@ async def test_session_round_trip_preserves_cookie_identity_and_attributes(tmp_p
 async def test_malformed_or_failed_keyring_is_safe(tmp_path):
     backend = FakeKeyring()
     store = KeyringSessionStore(backend, lock_path=tmp_path / "session.lock")
+    # An unreadable record is dropped and reads as "not connected", so a new
+    # login can replace it instead of failing on every call.
     backend.value = '{"security_token":"sentinel"}'
-    with pytest.raises(AuthStoreError, match="credential store") as caught:
-        await store.load()
-    assert "sentinel" not in str(caught.value)
+    assert await store.load() is None
+    assert backend.value is None
 
     def fail(*args):
         raise RuntimeError("sentinel-backend-secret")
@@ -213,5 +214,21 @@ async def test_missing_session_part_fails_closed(tmp_path):
     store = KeyringSessionStore(backend, lock_path=tmp_path / "session.lock")
     await store.save(big_session(12))
     backend.values.pop(("avanza-mcp/session-part-1", "avanza-session-v1"))
-    with pytest.raises(AuthStoreError):
-        await store.load()
+    assert await store.load() is None
+    assert backend.values == {}
+
+
+async def test_session_cut_off_mid_save_is_dropped(tmp_path):
+    # Power cut after new parts but before the new header: the old header now
+    # points at a mix of new and stale parts.
+    backend = WinVaultLikeKeyring()
+    store = KeyringSessionStore(backend, lock_path=tmp_path / "session.lock")
+    await store.save(big_session(12))
+    header = backend.values[("avanza-mcp", "avanza-session-v1")]
+    await store.save(big_session(6))
+    backend.values[("avanza-mcp", "avanza-session-v1")] = header
+    backend.values[("avanza-mcp/session-part-9", "avanza-session-v1")] = "stale"
+    assert await store.load() is None
+    assert backend.values == {}
+    await store.save(big_session(3))
+    assert len((await store.load())._cookies) == 3

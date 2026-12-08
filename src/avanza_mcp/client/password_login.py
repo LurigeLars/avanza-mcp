@@ -104,8 +104,13 @@ class PasswordLoginClient(BankIDClient):
         try:
             return await self._login(credentials, _sleep=_sleep, _clock=_clock)
         except BankIDError as error:
-            if error.upstream_status in {401, 403}:
+            if error.upstream_status == 401:
                 raise PasswordLoginError("invalid_credentials") from None
+            if error.upstream_status == 403:
+                # Avanza answers a wrong password with 401. A 403 is a block in
+                # front of the login (bot or rate protection), so it gets the
+                # short retry backoff, not the 6 h wrong-password lock.
+                raise PasswordLoginError("forbidden") from None
             if error.code in {BankIDErrorCode.NETWORK, BankIDErrorCode.TIMEOUT}:
                 raise PasswordLoginError("network") from None
             raise PasswordLoginError(error.code.value) from None

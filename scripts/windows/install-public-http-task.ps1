@@ -10,6 +10,29 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $launcher = Join-Path $PSScriptRoot "run-public-http-hidden.py"
 $pythonw = Join-Path $repoRoot ".venv\Scripts\pythonw.exe"
 
+# Re-running the installer keeps what the existing task already uses (session
+# mode, capacity bridge, a pythonw.exe from another virtualenv in this repo)
+# unless a parameter says otherwise, so a reinstall never silently switches
+# off persistent sessions, unattended login or the Python runtime.
+$existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($existing) {
+    $existingAction = $existing.Actions | Select-Object -First 1
+    $existingArguments = [string]$existingAction.Arguments
+    if (-not $PSBoundParameters.ContainsKey("SessionMode") -and $existingArguments -match "--session-mode (persistent|memory_only|one_shot)") {
+        $SessionMode = $Matches[1]
+    }
+    if (-not $PSBoundParameters.ContainsKey("CapacityBridge") -and $existingArguments -match "--capacity-bridge") {
+        $CapacityBridge = $true
+    }
+    $existingExecute = [string]$existingAction.Execute
+    if ($existingExecute -and (Split-Path -Leaf $existingExecute) -eq "pythonw.exe" -and (Test-Path $existingExecute)) {
+        $resolvedExecute = (Resolve-Path $existingExecute).Path
+        if ($resolvedExecute.StartsWith($repoRoot + "\", [StringComparison]::OrdinalIgnoreCase)) {
+            $pythonw = $resolvedExecute
+        }
+    }
+}
+
 if (-not (Test-Path $pythonw)) {
     throw "Project virtualenv is missing. Run: uv sync --locked"
 }
@@ -39,5 +62,6 @@ Start-ScheduledTask -TaskName $TaskName
 Start-Sleep -Seconds 2
 $task = Get-ScheduledTask -TaskName $TaskName
 Write-Host "Task '$TaskName' registered and started. State: $($task.State)"
-Write-Host "Avanza session mode: $SessionMode"
+Write-Host "Avanza session mode: $SessionMode (capacity bridge: $([bool]$CapacityBridge))"
+Write-Host "Python: $pythonw"
 Write-Host "Log: $env:LOCALAPPDATA\avanza-mcp\public-http.log"
