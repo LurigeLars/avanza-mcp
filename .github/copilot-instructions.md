@@ -12,7 +12,7 @@
 
 ## Repository-specific context
 
-- Runtime is Python >=3.12 with FastMCP; the public gateway also contains JavaScript. CI covers Python 3.12/3.13 and Windows launcher lifecycle.
+- Runtime is Python >=3.12 with FastMCP; the public gateway also contains JavaScript. CI covers Python 3.12/3.13/3.14 and Windows launcher lifecycle.
 - Public market-data access is the normal low-sensitivity path. Any authenticated/account path is a separate high-sensitivity boundary and must remain explicitly read-only unless a change says otherwise.
 - Never place Avanza usernames, passwords, session cookies, BankID material, account identifiers or other credentials in source, fixtures, logs, issue text, generated artifacts or CI.
 - Keep public-market functionality usable without authenticated account access.
