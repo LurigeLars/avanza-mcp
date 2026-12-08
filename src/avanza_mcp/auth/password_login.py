@@ -129,6 +129,7 @@ def _write_backoff(code: str, path: Path | None = None) -> None:
         )
         os.replace(temporary, path)
     except OSError:
+        # Best effort: without the file the next job may retry one login sooner.
         pass
 
 
@@ -136,6 +137,7 @@ def clear_backoff(path: Path | None = None) -> None:
     try:
         (path or _backoff_path()).unlink()
     except OSError:
+        # Already absent (or unremovable): read_backoff ignores stale state anyway.
         pass
 
 
