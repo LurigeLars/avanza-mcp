@@ -21,7 +21,15 @@ The implementation keeps an isolated cookie jar, verifies the resulting Avanza s
 
 ## Historical reference
 
-The older `LurigeLars/avanza-market-scan` authentication path used Avanza username/password plus optional TOTP and was derived from `Qluxzz/avanza`. That historical flow remains useful protocol provenance but is not the credential model used here. In particular, this implementation does not accept or store an Avanza password or TOTP secret.
+The older `LurigeLars/avanza-market-scan` authentication path used Avanza username/password plus optional TOTP and was derived from `Qluxzz/avanza`. That flow is now ported, opt-in, as unattended re-login for `persistent` mode (see below). BankID remains the default and the only interactive login.
+
+## Opt-in unattended password + TOTP re-login
+
+- Endpoints: `POST /_api/authentication/sessions/usercredentials` (with `maxInactiveMinutes: 1440`) and `POST /_api/authentication/sessions/totp`, then the same session-info verification as BankID.
+- Credentials are written only by the local `avanza-mcp-login-setup` program, after a successful test login, to the native OS credential store (`avanza-mcp` / `avanza-password-login-v1`). No MCP tool, gateway or environment variable reads or accepts them.
+- Only the isolated auth worker reads them, and only when a `persistent` session is missing or expired. The resulting session goes through the unchanged read-only allowlist.
+- A failed login writes a non-secret backoff file (`%LOCALAPPDATA%\avanza-mcp\password-login-backoff.json`): 6 hours after rejected credentials so automatic jobs cannot lock the account, 2 minutes after other failures. Re-running the setup clears it.
+- Risk accepted by the owner: password and TOTP secret together are both factors. Protection rests on the Windows account (BitLocker, sign-in) of the host that stores them.
 
 Independent historical corroboration also existed in `AnteWall/avanza-rs` and `Eitraz/avanza-api`. Those repositories are references only and are not runtime dependencies.
 

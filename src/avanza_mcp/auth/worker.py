@@ -35,6 +35,7 @@ from ..client.exceptions import (
 from .browser import AuthStatus, BrowserAuth
 from .forum import ForumBrowserAuth
 from ..client.forum import ForumAPIClient, ForumError
+from .password_login import auto_login
 from .store import AuthStoreError, create_session_store
 
 _INTERNAL_BROWSER_IDLE_SECONDS = 365 * 24 * 60 * 60
@@ -248,9 +249,19 @@ async def _restore_persistent(
             ),
         )
     if saved is None:
-        return "none", AuthStatus(state="disconnected", message="Avanza is not connected.")
+        session, _ = await auto_login(store)
+        if session is None:
+            return "none", AuthStatus(
+                state="disconnected", message="Avanza is not connected."
+            )
 
     status = await auth.restore()
+    if status.state == "disconnected":
+        # restore() discards an expired saved session; replace it when
+        # unattended password login is configured.
+        session, _ = await auto_login(store)
+        if session is not None:
+            status = await auth.restore()
     if status.state == "connected" and auth.session is not None:
         return "connected", status
     if status.state == "disconnected":
@@ -797,38 +808,56 @@ async def _run_once(command: dict[str, Any]) -> None:
         _emit({"ok": False, "code": "operation_not_allowed"})
         return
 
+    def run_operation(session: SessionMaterial):
+        request_auth = _RequestAuth(session)
+        if action == "account":
+            return _account_operation(request_auth, operation, arguments)
+        if action == "health":
+            return _account_operation(request_auth, "accounts", {})
+        if action == "market_batch":
+            return _market_batch_operation(request_auth, command)
+        if action == "order_depth":
+            return _order_depth_operation(request_auth, command)
+        return _market_operation(request_auth, command)
+
+    async def relogin_and_emit() -> bool:
+        """Replace an expired session by password login; emit and return True."""
+        session, code = await auto_login(store)
+        if session is None:
+            if code is None:
+                return False
+            if action == "health":
+                _emit(_safe_status(AuthStatus(
+                    state="disconnected",
+                    message="Avanza session expired and automatic login failed.",
+                    error_code=code,
+                )))
+            else:
+                _emit({"ok": False, "code": code})
+            return True
+        retried = await run_operation(session)
+        if action == "health":
+            _emit(_safe_status(_account_read_health_status(retried)))
+        else:
+            _emit(retried)
+        return True
+
     try:
         saved = await store.load()
     except AuthStoreError:
         _emit({"ok": False, "code": "credential_store"})
         return
     if saved is None:
+        if await relogin_and_emit():
+            return
         if action == "health":
             _emit(_safe_status(AuthStatus(state="disconnected", message="Avanza is not connected.")))
         else:
             _emit({"ok": False, "code": "no_session"})
         return
 
-    request_auth = _RequestAuth(saved)
     validation_task = asyncio.create_task(_validate_saved_session(saved))
-    if action == "account":
-        operation_task = asyncio.create_task(
-            _account_operation(request_auth, operation, arguments)
-        )
-    elif action == "health":
-        operation_task = asyncio.create_task(
-            _account_operation(request_auth, "accounts", {})
-        )
-    elif action == "market_batch":
-        operation_task = asyncio.create_task(
-            _market_batch_operation(request_auth, command)
-        )
-    elif action == "order_depth":
-        operation_task = asyncio.create_task(
-            _order_depth_operation(request_auth, command)
-        )
-    else:
-        operation_task = asyncio.create_task(_market_operation(request_auth, command))
+    operation_task = asyncio.create_task(run_operation(saved))
 
     validated, result = await asyncio.gather(validation_task, operation_task)
     refreshed, validation_error = validated
@@ -851,6 +880,8 @@ async def _run_once(command: dict[str, Any]) -> None:
         except AuthStoreError:
             _emit({"ok": False, "code": "credential_store"})
             return
+        if await relogin_and_emit():
+            return
         if action == "health":
             _emit(_safe_status(AuthStatus(
                 state="disconnected",
@@ -872,23 +903,15 @@ async def _run_once(command: dict[str, Any]) -> None:
         # The session-info request may have refreshed cookies/token that the
         # concurrently started operation did not yet have. Retry once with the
         # verified material before declaring the saved session expired.
-        retry_auth = _RequestAuth(refreshed)
-        if action == "account":
-            result = await _account_operation(retry_auth, operation, arguments)
-        elif action == "health":
-            result = await _account_operation(retry_auth, "accounts", {})
-        elif action == "market_batch":
-            result = await _market_batch_operation(retry_auth, command)
-        elif action == "order_depth":
-            result = await _order_depth_operation(retry_auth, command)
-        else:
-            result = await _market_operation(retry_auth, command)
+        result = await run_operation(refreshed)
 
         if result.get("code") == "auth_expired":
             try:
                 await store.delete()
             except AuthStoreError:
                 _emit({"ok": False, "code": "credential_store"})
+                return
+            if await relogin_and_emit():
                 return
 
     if action == "health":
@@ -957,7 +980,8 @@ async def _load_validated_market_session(
     except AuthStoreError:
         return None, "credential_store"
     if saved is None:
-        return None, "no_session"
+        session, code = await auto_login(store)
+        return (session, None) if session is not None else (None, code or "no_session")
 
     refreshed, validation_error = await _validate_saved_session(saved)
     if validation_error is not None:
@@ -967,7 +991,8 @@ async def _load_validated_market_session(
             await store.delete()
         except AuthStoreError:
             return None, "credential_store"
-        return None, "auth_expired"
+        session, code = await auto_login(store)
+        return (session, None) if session is not None else (None, code or "auth_expired")
     if not _same_session_material(saved, refreshed):
         try:
             await store.save(refreshed)

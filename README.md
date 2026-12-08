@@ -268,6 +268,15 @@ Three session modes are supported:
 The maintained background deployment uses `memory_only` unless explicitly configured
 otherwise.
 
+### Unattended re-login (opt-in, `persistent` mode)
+
+With `AVANZA_SESSION_MODE=persistent`, the server can replace an expired session by
+logging in with username, password and a TOTP secret instead of waiting for BankID.
+Enable TOTP at Avanza ("Annan app för tvåfaktorsinloggning"), then run
+`avanza-mcp-login-setup` on the host. It test-logs in and stores the credentials only in
+the OS credential store; `avanza-mcp-login-setup --remove` deletes them. Without stored
+credentials nothing changes. See [auth provenance](docs/security/avanza-auth-provenance.md).
+
 ## Placera Forum
 
 Forum authentication is separate from Avanza account authentication.
