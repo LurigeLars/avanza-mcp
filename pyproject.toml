@@ -25,6 +25,7 @@ dev = [
 
 [project.scripts]
 avanza-mcp = "avanza_mcp:main"
+avanza-mcp-login-setup = "avanza_mcp.auth.login_setup:main"
 
 [build-system]
 requires = ["hatchling"]

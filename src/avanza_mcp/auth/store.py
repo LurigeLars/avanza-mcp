@@ -213,7 +213,8 @@ class KeyringSessionStore:
             os.close(descriptor)
 
 
-def create_session_store() -> KeyringSessionStore:
+def create_credential_backend() -> CredentialBackend:
+    """Return the native OS credential store, never a plaintext fallback."""
     backends = {
         "darwin": ("keyring.backends.macOS", "Keyring"),
         "linux": ("keyring.backends.SecretService", "Keyring"),
@@ -227,17 +228,23 @@ def create_session_store() -> KeyringSessionStore:
         backend_class = getattr(importlib.import_module(module_name), class_name)
         if backend_class.priority <= 0:
             raise RuntimeError
-        backend = backend_class()
+        return backend_class()
     except Exception:
         raise AuthStoreError from None
 
+
+def cache_directory() -> Path:
     if sys.platform == "darwin":
         cache = Path.home() / "Library/Caches"
     elif sys.platform == "win32":
         cache = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
     else:
         cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return cache / "avanza-mcp"
+
+
+def create_session_store() -> KeyringSessionStore:
     return KeyringSessionStore(
-        backend,
-        lock_path=cache / "avanza-mcp/session.lock",
+        create_credential_backend(),
+        lock_path=cache_directory() / "session.lock",
     )
