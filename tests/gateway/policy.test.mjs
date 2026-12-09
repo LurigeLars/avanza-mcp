@@ -9,9 +9,9 @@ import {
   rewriteResponse,
 } from '../../public/gateway/policy.mjs';
 
-test('default allowlist is the authenticated Avanza and explicitly confirmed forum surface', () => {
+test('default allowlist is the authenticated read-only Avanza surface', () => {
   const allowed = parseAllowedTools();
-  assert.equal(allowed.size, 64);
+  assert.equal(allowed.size, 58);
   assert.equal(allowed.has('search_instruments'), true);
   assert.equal(allowed.has('screen_leveraged_instruments'), true);
   assert.equal(allowed.has('enrich_leveraged_snapshot'), false);
@@ -21,13 +21,13 @@ test('default allowlist is the authenticated Avanza and explicitly confirmed for
   assert.equal(allowed.has('sync_trade_archive'), true);
   assert.equal(allowed.has('read_trade_archive'), true);
   assert.equal(allowed.has('get_stop_loss_orders'), true);
-  assert.equal(allowed.has('get_forum_posts'), true);
-  assert.equal(allowed.has('connect_forum'), true);
-  assert.equal(allowed.has('get_forum_auth_status'), true);
-  assert.equal(allowed.has('create_forum_post'), true);
-  assert.equal(allowed.has('reply_to_forum_post'), true);
+  assert.equal(allowed.has('get_forum_posts'), false);
+  assert.equal(allowed.has('connect_forum'), false);
+  assert.equal(allowed.has('get_forum_auth_status'), false);
+  assert.equal(allowed.has('create_forum_post'), false);
+  assert.equal(allowed.has('reply_to_forum_post'), false);
   assert.equal(allowed.has('future_place_order'), false);
-  assert.equal(ALL_ALLOWED_TOOLS.split(',').length, 64);
+  assert.equal(ALL_ALLOWED_TOOLS.split(',').length, 58);
 });
 
 test('legacy authenticated profile token maps to the same single surface', () => {
