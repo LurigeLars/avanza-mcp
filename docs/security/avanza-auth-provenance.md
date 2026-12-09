@@ -41,7 +41,7 @@ This fork deliberately differs from upstream by:
 - failing closed instead of silently falling back to anonymous market data after auth expiry;
 - adding authenticated-payload redaction;
 - enforcing a fixed account HTTP method/path allowlist;
-- hiding `get_credit_info`, `get_current_offers`, and `get_forum_posts` from the MCP catalog;
+- hiding `get_credit_info` and `get_current_offers` from the MCP catalog (Placera Forum support was later removed entirely);
 - retaining the existing public gateway as credential-free.
 
 No real account credential or session material is committed to the repository or used in offline tests.

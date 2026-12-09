@@ -281,21 +281,6 @@ class InstrumentNewsBatch(PrivateModel):
     failed_order_book_ids: list[str]
 
 
-class ForumPost(PrivateModel):
-    author: str
-    title: str
-    content: str
-    likes: int | None = None
-    replies: int | None = None
-    timestamp: int | None = None
-    url: str | None = None
-
-
-class ForumPosts(PrivateModel):
-    posts: list[ForumPost]
-    truncated: bool
-
-
 class InsiderTransaction(PrivateModel):
     order_book_id: str | None = None
     transaction_date: str

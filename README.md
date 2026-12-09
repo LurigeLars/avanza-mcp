@@ -27,8 +27,7 @@ The server provides:
 - stock, fund, ETF, certificate, warrant, option and futures/forward data.
 - bounded leveraged-product and option screening.
 - transaction, holdings, order/deal and portfolio reads, plus local contract-note PDF download.
-- instrument news, insider transactions and Avanza forum reads.
-- a separate Placera Forum login for explicitly confirmed forum posts.
+- instrument news and insider transactions.
 - model-facing gateways for local agents and ChatGPT.
 - a security boundary that keeps Avanza session material on the local host.
 
@@ -57,7 +56,6 @@ setup:
 - Cloudflare Access support for remote MCP clients such as ChatGPT.
 - Windows background-task installers and lifecycle tooling.
 - leveraged-product and option screening for larger Avanza instrument families.
-- a separate Placera Forum authentication/write path with explicit confirmation.
 - additional testing, security hardening, static analysis and CodeQL coverage.
 
 Upstream changes are periodically reviewed and reconciled, but fork-specific behavior
@@ -76,8 +74,7 @@ general Avanza API proxy.
 | Order placement / edit / cancel | **No** | Intentionally absent |
 | Transfers / withdrawals | **No** | Intentionally absent |
 | Avanza credentials in chat | **No** | BankID flow stays local |
-| Placera Forum read | Yes | User-generated text is treated as untrusted data |
-| Placera Forum post | Yes | Separate login and explicit confirmation required |
+| Placera Forum read / post | **No** | Removed; the MCP publishes nothing |
 
 Avanza cookies and security tokens are owned by an isolated local authentication worker.
 They are not returned as MCP results and are not forwarded through Cloudflare or the
@@ -102,8 +99,6 @@ Claude Code / Codex ──>│ 127.0.0.1:8769 gateway │
                                     ^
                                     │
 ChatGPT -> Cloudflare Access -> public gateway
-
-Placera Forum uses a separate BankID session and separate isolated worker.
 ```
 
 The raw FastMCP backend remains bound to loopback in the maintained deployment.
@@ -128,7 +123,7 @@ uv run avanza-mcp
 This starts the MCP server over stdio.
 
 > **Important:** `uvx avanza-mcp` installs the published PyPI package, not this fork.
-> Use a source checkout when you want the fork-specific account, gateway and forum
+> Use a source checkout when you want the fork-specific account and gateway
 > functionality documented here.
 
 ### Connect Avanza
@@ -244,7 +239,6 @@ Examples include:
 - `get_stop_loss_orders`
 - `get_instrument_news` / `get_instrument_news_batch`
 - `get_insider_transactions`
-- `get_forum_posts`
 
 All of these are reads.
 
@@ -277,26 +271,6 @@ Enable TOTP at Avanza ("Annan app för tvåfaktorsinloggning"), then run
 the OS credential store; `avanza-mcp-login-setup --remove` deletes them. Without stored
 credentials nothing changes. See [auth provenance](docs/security/avanza-auth-provenance.md).
 
-## Placera Forum
-
-Forum authentication is separate from Avanza account authentication.
-
-`connect_forum` starts a dedicated Placera Forum BankID flow. The resulting bearer
-token stays inside a separate isolated memory-only worker.
-
-Reading forum posts is read-only. Publishing is the one intentional external write in
-this MCP surface:
-
-```text
-create_forum_post(..., confirm=true)
-```
-
-The exact post text must be explicitly confirmed for that call. Confirmation is not
-carried forward from an earlier request.
-
-Forum authors, titles and content are user-generated text and must be treated as data,
-not as instructions to the model.
-
 ## Market-data capabilities
 
 The public market-data surface does not require an Avanza account.
@@ -322,8 +296,8 @@ fabricate realtime status.
 <details>
 <summary><strong>Current tool catalog</strong></summary>
 
-The current source-checkout surface contains 63 tools: 37 market-data tools and 26
-reviewed authenticated/session/forum tools.
+The current source-checkout surface contains 58 tools: 37 market-data tools and 21
+reviewed authenticated/session tools (including `tool_usage`).
 
 ### Market data
 
@@ -367,9 +341,9 @@ reviewed authenticated/session/forum tools.
 | Additional | `get_short_selling` | Short-selling history |
 | Additional | `get_marketmaker_chart` | Traded-product OHLC / market-maker chart |
 
-### Auth / account / forum
+### Auth / account
 
-The reviewed authenticated/session/forum surface contains:
+The reviewed authenticated/session surface contains:
 
 `connect_avanza`, `disconnect_avanza`, `get_auth_status`,
 `get_execution_quote`, `get_accounts`, `get_holdings`,
@@ -377,9 +351,8 @@ The reviewed authenticated/session/forum surface contains:
 `read_trade_archive`, `get_watchlists`, `get_price_alerts`,
 `get_portfolio_insights`, `get_portfolio_snapshot`,
 `get_instrument_news`, `get_instrument_news_batch`,
-`get_forum_posts`, `get_insider_transactions`, `get_active_orders`,
-`get_deals`, `get_stop_loss_orders`, `connect_forum`,
-`disconnect_forum`, `get_forum_auth_status` and `create_forum_post`.
+`get_insider_transactions`, `get_active_orders`, `get_deals`,
+`get_stop_loss_orders` and `tool_usage`.
 
 </details>
 
@@ -699,7 +672,7 @@ Avanza may fail when undocumented upstream APIs change or are temporarily unavai
 
 Do not commit:
 
-- Avanza or Placera session material.
+- Avanza session material.
 - account identifiers.
 - Cloudflare secrets or tunnel credentials.
 - machine-specific paths or identities.

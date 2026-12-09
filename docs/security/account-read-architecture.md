@@ -82,7 +82,7 @@ bounded five-minute window; they do not expand the endpoint allowlist or permit 
 
 ## Account request allowlist
 
-The model-facing MCP surface exposes session tools, portfolio/account reads, saved-data/research reads, and read-only trading-state reads. Internal client implementations for `get_credit_info`, `get_current_offers`, and `get_forum_posts` remain unexposed.
+The model-facing MCP surface exposes session tools, portfolio/account reads, saved-data/research reads, and read-only trading-state reads. Internal client implementations for `get_credit_info` and `get_current_offers` remain unexposed. Placera Forum reads and posts were removed entirely (December 2026); the forum endpoint is not in the account allowlist.
 
 No order placement, modification, cancellation, transfer, withdrawal or settings mutation is implemented.
 

@@ -254,23 +254,6 @@ async def test_additional_private_reads_use_fixed_routes_and_explicit_projection
                     ]
                 },
             )
-        if path.endswith("/forum/123"):
-            return httpx.Response(
-                200,
-                json={
-                    "posts": [
-                        {
-                            "author": "Person",
-                            "title": "Title",
-                            "content": "Content",
-                            "likes": 1,
-                            "replies": 2,
-                            "timestamp": 3,
-                            "url": "/post",
-                        }
-                    ]
-                },
-            )
         if path.endswith("/transactions/123"):
             return httpx.Response(
                 200,
@@ -355,7 +338,6 @@ async def test_additional_private_reads_use_fixed_routes_and_explicit_projection
             await account_client.offers(),
             await account_client.insights(["a1"], "THIS_YEAR"),
             await account_client.news("123", 1),
-            await account_client.forum_posts("123", 1),
             await account_client.insider_transactions("123", 1),
             await account_client.active_orders(100),
             await account_client.deals(100),
@@ -386,6 +368,7 @@ async def test_unapproved_account_request_is_rejected_before_network():
         ("POST", "/_api/trading/rest/orders"),
         ("GET", "/_api/trading/rest/orders/123"),
         ("GET", "/_api/market-guide/news/not-a-number"),
+        ("GET", "/_api/market-guide/forum/123"),
     ):
         with pytest.raises(AccountReadError, match="request_not_allowed"):
             await account_client._request(method, path)

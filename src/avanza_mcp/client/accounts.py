@@ -19,8 +19,6 @@ from ..models.account import (
     CustomerOffers,
     Deal,
     Deals,
-    ForumPost,
-    ForumPosts,
     Holding,
     Holdings,
     InsiderTransaction,
@@ -56,7 +54,6 @@ _PRICE_ALERTS = "/_cqbe/marketing/service/alert/{order_book_id}"
 _OFFERS = "/_api/customer-offer/currentoffers/"
 _INSIGHTS = "/_api/insights-development/insights"
 _NEWS = "/_api/market-guide/news/{order_book_id}"
-_FORUM = "/_api/market-guide/forum/{order_book_id}"
 _INSIDER_TRANSACTIONS = "/_api/market-insider-transactions/transactions/{order_book_id}"
 _DEALS = "/_api/trading/rest/deals"
 _ORDERS = "/_api/trading/rest/orders"
@@ -92,7 +89,7 @@ def _account_request_allowed(method: str, path: str) -> bool:
     if path.startswith(credit_prefix):
         return path[len(credit_prefix):] in {"credited", "uncredited"}
 
-    for template in (_PRICE_ALERTS, _NEWS, _FORUM, _INSIDER_TRANSACTIONS):
+    for template in (_PRICE_ALERTS, _NEWS, _INSIDER_TRANSACTIONS):
         prefix = template.split("{", 1)[0]
         if path.startswith(prefix):
             suffix = path[len(prefix):]
@@ -307,25 +304,6 @@ class AccountClient:
                     source=self._optional_string(item.get("newsSource")),
                     category=self._optional_string(item.get("category")),
                     url=self._optional_string(item.get("fullArticleLink")),
-                )
-                for item in values[:limit]
-            ],
-            truncated=len(values) > limit,
-        )
-
-    async def forum_posts(self, order_book_id: str, limit: int) -> ForumPosts:
-        body = await self._instrument_get(_FORUM, order_book_id)
-        values = self._items(body, "posts") if body.get("posts") is not None else []
-        return ForumPosts(
-            posts=[
-                ForumPost(
-                    author=str(item.get("author") or "Unknown author"),
-                    title=str(item.get("title") or "Untitled post"),
-                    content=str(item.get("content") or ""),
-                    likes=self._optional_int(item.get("likes")),
-                    replies=self._optional_int(item.get("replies")),
-                    timestamp=self._optional_int(item.get("timestamp")),
-                    url=self._optional_string(item.get("url")),
                 )
                 for item in values[:limit]
             ],

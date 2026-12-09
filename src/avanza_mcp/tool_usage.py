@@ -243,10 +243,7 @@ SERVICE = "avanza-mcp"
 ENV_PREFIX = "AVANZA"
 KNOWN_TOOLS = frozenset({
     "connect_avanza",
-    "connect_forum",
-    "create_forum_post",
     "disconnect_avanza",
-    "disconnect_forum",
     "download_contract_notes",
     "enrich_option_snapshot",
     "filter_certificates",
@@ -264,8 +261,6 @@ KNOWN_TOOLS = frozenset({
     "get_etf_details",
     "get_etf_info",
     "get_execution_quote",
-    "get_forum_auth_status",
-    "get_forum_posts",
     "get_fund_chart",
     "get_fund_chart_periods",
     "get_fund_description",
@@ -300,7 +295,6 @@ KNOWN_TOOLS = frozenset({
     "get_watchlists",
     "list_futures_forwards",
     "read_trade_archive",
-    "reply_to_forum_post",
     "screen_leveraged_instruments",
     "screen_options",
     "search_instruments",
