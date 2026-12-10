@@ -342,7 +342,8 @@ def create_auth_server(broker: AuthProcessBroker | None = None) -> FastMCP:
         """Page one metric with reported values and analyst estimates for coming periods.
 
         Same sections and metric names as get_stock_analysis, get_dividends and
-        get_company_financials; future periods carry estimate instead of value.
+        get_company_financials; future periods carry estimate instead of value and
+        come last in source order, so follow pagination.has_more to reach them.
         available_metrics lists the section's names. Requires an Avanza login.
         """
         try:
