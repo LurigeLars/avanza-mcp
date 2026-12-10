@@ -11,7 +11,7 @@ import {
 
 test('default allowlist is the authenticated read-only Avanza surface', () => {
   const allowed = parseAllowedTools();
-  assert.equal(allowed.size, 58);
+  assert.equal(allowed.size, 60);
   assert.equal(allowed.has('search_instruments'), true);
   assert.equal(allowed.has('screen_leveraged_instruments'), true);
   assert.equal(allowed.has('enrich_leveraged_snapshot'), false);
@@ -27,7 +27,7 @@ test('default allowlist is the authenticated read-only Avanza surface', () => {
   assert.equal(allowed.has('create_forum_post'), false);
   assert.equal(allowed.has('reply_to_forum_post'), false);
   assert.equal(allowed.has('future_place_order'), false);
-  assert.equal(ALL_ALLOWED_TOOLS.split(',').length, 58);
+  assert.equal(ALL_ALLOWED_TOOLS.split(',').length, 60);
 });
 
 test('legacy authenticated profile token maps to the same single surface', () => {

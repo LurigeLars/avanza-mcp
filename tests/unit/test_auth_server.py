@@ -87,12 +87,14 @@ async def test_auth_server_mounts_public_contract_and_adds_auth_tools():
     server = create_auth_server(broker)  # type: ignore[arg-type]
     async with Client(server) as client:
         tools = {tool.name for tool in await client.list_tools()}
-        assert len(tools) == 58
+        assert len(tools) == 60
         assert {
             "connect_avanza",
             "disconnect_avanza",
             "get_auth_status",
             "get_execution_quote",
+            "get_analyst_consensus",
+            "get_stock_estimates",
             "get_accounts",
             "get_holdings",
             "get_transactions",
@@ -363,7 +365,7 @@ async def test_transactions_tool_forwards_optional_filters_without_new_tool():
 
     async with Client(create_auth_server(broker)) as client:  # type: ignore[arg-type]
         tools = {tool.name for tool in await client.list_tools()}
-        assert len(tools) == 58
+        assert len(tools) == 60
         result = await client.call_tool(
             "get_transactions",
             {
@@ -411,3 +413,115 @@ async def test_portfolio_snapshot_tool_is_bounded_and_delegates_once():
     assert broker.account_calls == [("portfolio_snapshot", {"limit": 25})]
 
 
+
+
+async def test_analyst_consensus_projects_targets_and_bounds_history():
+    broker = FakeBroker()
+    recommendation = {
+        "date": "2026-10-24",
+        "numberOfBuy": 9,
+        "numberOfHold": 9,
+        "numberOfSell": 1,
+        "consensusAction": "OUTPERFORM",
+        "accountId": "must-not-leak",
+    }
+    target = {
+        "date": "2026-10-27",
+        "lowPriceTarget": 285,
+        "averagePriceTarget": 354.27,
+        "highPriceTarget": 450,
+        "numberOfEstimates": 21,
+    }
+    responses = {
+        "/_api/market-stock-analysis/estimate/recommendation/5269": httpx.Response(
+            200, json=recommendation
+        ),
+        "/_api/market-stock-analysis/estimate/pricetarget/5269": httpx.Response(
+            200, json=target
+        ),
+        "/_api/market-stock-analysis/estimate/history/5269": httpx.Response(
+            200,
+            json={"recommendations": [recommendation] * 3, "priceTargets": [target]},
+        ),
+    }
+
+    async def market_request(method, path, kwargs):
+        broker.market_calls.append((method, path, kwargs))
+        return responses[path]
+
+    broker.market_request = market_request  # type: ignore[method-assign]
+
+    async with Client(create_auth_server(broker)) as client:  # type: ignore[arg-type]
+        result = await client.call_tool(
+            "get_analyst_consensus", {"order_book_id": "5269", "history_limit": 2}
+        )
+
+    content = result.structured_content
+    assert "must-not-leak" not in str(content)
+    assert content["recommendation"]["consensusAction"] == "OUTPERFORM"
+    assert content["priceTarget"] == target
+    assert content["history"]["recommendations"]["total"] == 3
+    assert len(content["history"]["recommendations"]["items"]) == 2
+    assert content["history"]["priceTargets"]["items"] == [target]
+    assert [path for _, path, _ in broker.market_calls] == list(responses)
+
+
+async def test_analyst_consensus_reports_missing_coverage_as_null():
+    broker = FakeBroker()
+    broker.market_response = httpx.Response(404, json={"message": "Not found"})
+
+    async with Client(create_auth_server(broker)) as client:  # type: ignore[arg-type]
+        result = await client.call_tool("get_analyst_consensus", {"order_book_id": "1"})
+
+    assert result.structured_content == {
+        "orderBookId": "1",
+        "recommendation": None,
+        "priceTarget": None,
+    }
+    assert len(broker.market_calls) == 2
+
+
+async def test_analyst_tools_require_authenticated_session():
+    broker = FakeBroker()  # market_response None: no authenticated session
+
+    async with Client(create_auth_server(broker)) as client:  # type: ignore[arg-type]
+        with pytest.raises(ToolError, match="AVANZA_AUTH_REQUIRED"):
+            await client.call_tool("get_analyst_consensus", {"order_book_id": "1"})
+        with pytest.raises(ToolError, match="AVANZA_AUTH_REQUIRED"):
+            await client.call_tool(
+                "get_stock_estimates", {"order_book_id": "1", "metric": "sales"}
+            )
+
+
+async def test_stock_estimates_page_keeps_reported_and_estimated_points():
+    broker = FakeBroker()
+    broker.market_response = httpx.Response(
+        200,
+        json={
+            "companyFinancialsByYear": {
+                "sales": [
+                    {"reportPeriod": "FULL_YEAR", "financialYear": 2025,
+                     "value": 100.0, "onlyEstimate": False},
+                    {"reportPeriod": "FULL_YEAR", "financialYear": 2026,
+                     "estimate": 110.0, "onlyEstimate": True},
+                ],
+                "netProfit": [],
+            }
+        },
+    )
+
+    async with Client(create_auth_server(broker)) as client:  # type: ignore[arg-type]
+        result = await client.call_tool(
+            "get_stock_estimates",
+            {"order_book_id": "5269", "metric": "sales",
+             "selection": "companyFinancialsByYear", "offset": 1, "limit": 5},
+        )
+
+    content = result.structured_content
+    assert content["available_metrics"] == ["sales", "netProfit"]
+    assert content["data"]["companyFinancialsByYear"]["sales"] == [
+        {"reportPeriod": "FULL_YEAR", "financialYear": 2026,
+         "estimate": 110.0, "onlyEstimate": True}
+    ]
+    assert content["pagination"]["total"] == 2
+    assert broker.market_calls[0][1] == "/_api/market-stock-analysis/analysis/5269"

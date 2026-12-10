@@ -15,7 +15,7 @@ from ..models.certificate import (
 )
 from ..models.chart import ChartData
 from ..models.common import FundPeriod, MarketmakerPeriod, StockPeriod
-from ..models.contracts import AnalysisPoint, FinancialSection
+from ..models.contracts import AnalysisPoint, EstimatePoint, FinancialSection
 from ..models.etf import (
     ETFDetails,
     ETFFilterRequest,
@@ -177,6 +177,62 @@ class MarketDataService:
         if not {"updated", "buy", "sell", "last"} & quote.keys():
             raise ValueError("Expected recognized trading-critical quote fields")
         return quote
+
+    async def get_analyst_consensus(
+        self, instrument_id: str, history_limit: int = 0
+    ) -> dict[str, Any]:
+        """Fetch authenticated analyst consensus; None marks a missing source."""
+
+        async def read(endpoint: AuthenticatedMarketEndpoint) -> Any:
+            try:
+                return await self._client.get_authenticated(
+                    endpoint.format(id=instrument_id)
+                )
+            except AvanzaNotFoundError:
+                return None
+
+        result: dict[str, Any] = {
+            "recommendation": _project_consensus(
+                await read(AuthenticatedMarketEndpoint.ANALYST_RECOMMENDATION),
+                _RECOMMENDATION_FIELDS,
+            ),
+            "priceTarget": _project_consensus(
+                await read(AuthenticatedMarketEndpoint.ANALYST_PRICE_TARGET),
+                _PRICE_TARGET_FIELDS,
+            ),
+        }
+        if history_limit:
+            history = await read(AuthenticatedMarketEndpoint.ANALYST_ESTIMATE_HISTORY)
+            if history is not None and not isinstance(history, dict):
+                raise ValueError("Expected an analyst estimate history object")
+            result["history"] = {}
+            for key, fields in (
+                ("recommendations", _RECOMMENDATION_FIELDS),
+                ("priceTargets", _PRICE_TARGET_FIELDS),
+            ):
+                items = (history or {}).get(key)
+                result["history"][key] = None if items is None else {
+                    "total": len(items),
+                    "items": [
+                        _project_consensus(item, fields)
+                        for item in items[:history_limit]
+                    ],
+                }
+        return result
+
+    async def get_stock_estimates(
+        self, instrument_id: str, selection: str
+    ) -> dict[str, Any]:
+        """Fetch authenticated analysis with consensus estimates for coming periods."""
+        endpoint = AuthenticatedMarketEndpoint.STOCK_ESTIMATES.format(id=instrument_id)
+        analysis = TypeAdapter(dict[str, Any]).validate_python(
+            await self._client.get_authenticated(endpoint)
+        )
+        if selection in analysis:
+            TypeAdapter(dict[str, list[EstimatePoint] | None] | None).validate_python(
+                analysis[selection]
+            )
+        return analysis
 
     async def get_authenticated_market_data_quotes(
         self, instrument_ids: list[str]
@@ -394,3 +450,35 @@ class MarketDataService:
         endpoint = PublicEndpoint.MARKETMAKER_CHART.format(id=instrument_id)
         raw_data = await self._client.get(endpoint, params={"timePeriod": time_period})
         return ChartData.model_validate(raw_data)
+
+
+_RECOMMENDATION_FIELDS = frozenset(
+    {
+        "date",
+        "numberOfBuy",
+        "numberOfOutperform",
+        "numberOfHold",
+        "numberOfUnderperform",
+        "numberOfSell",
+        "consensusAction",
+        "industryConsensusAction",
+    }
+)
+_PRICE_TARGET_FIELDS = frozenset(
+    {
+        "date",
+        "lowPriceTarget",
+        "averagePriceTarget",
+        "highPriceTarget",
+        "numberOfEstimates",
+    }
+)
+
+
+def _project_consensus(value: Any, fields: frozenset[str]) -> dict[str, Any] | None:
+    """Keep reviewed consensus fields; empty means no coverage, unknown shape fails."""
+    if value is None or value == {}:
+        return None
+    if not isinstance(value, dict) or not fields & value.keys():
+        raise ValueError("Expected recognized analyst consensus fields")
+    return {key: value[key] for key in sorted(fields) if key in value}

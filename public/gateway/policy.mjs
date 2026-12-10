@@ -47,6 +47,8 @@ const AUTH_TOOLS = [
   'disconnect_avanza',
   'get_auth_status',
   'get_execution_quote',
+  'get_analyst_consensus',
+  'get_stock_estimates',
   'get_accounts',
   'get_holdings',
   'get_transactions',

@@ -87,6 +87,12 @@ class AuthenticatedMarketEndpoint(Enum):
 
     TRADING_CRITICAL_MARKET_DATA = "/_api/trading-critical/rest/marketdata/{id}"
     ORDER_DEPTH_PUSH = "/_push/order-depth-web-push/{id}"
+    ANALYST_RECOMMENDATION = (
+        "/_api/market-stock-analysis/estimate/recommendation/{id}"
+    )
+    ANALYST_PRICE_TARGET = "/_api/market-stock-analysis/estimate/pricetarget/{id}"
+    ANALYST_ESTIMATE_HISTORY = "/_api/market-stock-analysis/estimate/history/{id}"
+    STOCK_ESTIMATES = "/_api/market-stock-analysis/analysis/{id}"
 
     def format(self, **kwargs: str | int) -> str:
         if "id" in kwargs:
@@ -112,6 +118,13 @@ _AUTHENTICATED_PUBLIC_GET_FAMILIES = (
     (
         "trading_critical_market_data",
         re.compile(r"^/_api/trading-critical/rest/marketdata/[0-9]+$"),
+    ),
+    (
+        "analyst_estimates",
+        re.compile(
+            r"^/_api/market-stock-analysis/(?:estimate/"
+            r"(?:recommendation|pricetarget|history)/|analysis/)[0-9]+$"
+        ),
     ),
     ("stock_info", re.compile(r"^/_api/market-guide/stock/[0-9]+$")),
     ("stock_analysis", re.compile(r"^/_api/market-guide/stock/[0-9]+/analysis$")),
