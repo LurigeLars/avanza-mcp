@@ -16,7 +16,7 @@ from ..client.exceptions import (
     AvanzaRetryableError,
     AvanzaTimeoutError,
 )
-from ..models.contracts import AnalysisPage, PageMetadata
+from ..models.contracts import AnalysisPage, EstimatePage, PageMetadata
 from ..models.filter import FilterResponse
 
 FilterOptionsMode = Literal["compact", "full", "none"]
@@ -140,8 +140,13 @@ def page_metadata(total: int | None, offset: int, limit: int) -> PageMetadata:
 
 
 def analysis_page(
-    analysis: dict, selection: str, metric: str, offset: int, limit: int
-) -> AnalysisPage:
+    analysis: dict,
+    selection: str,
+    metric: str,
+    offset: int,
+    limit: int,
+    page_model: type[AnalysisPage] | type[EstimatePage] = AnalysisPage,
+) -> AnalysisPage | EstimatePage:
     section = analysis.get(selection)
     records = section.get(metric) if section is not None else None
     data = {}
@@ -151,7 +156,7 @@ def analysis_page(
             data[selection][metric] = (
                 records[offset : offset + limit] if records is not None else None
             )
-    return AnalysisPage(
+    return page_model(
         selection=selection,
         metric=metric,
         available_metrics=list(section) if section is not None else [],

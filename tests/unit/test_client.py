@@ -885,6 +885,32 @@ def test_authenticated_public_market_family_normalizes_dynamic_ids():
     ) is None
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/_api/market-stock-analysis/estimate/recommendation/5269",
+        "/_api/market-stock-analysis/estimate/pricetarget/5269",
+        "/_api/market-stock-analysis/estimate/history/5269",
+        "/_api/market-stock-analysis/analysis/5269",
+    ],
+)
+def test_analyst_estimate_paths_are_one_reviewed_get_family(path):
+    assert authenticated_public_request_family("GET", path) == "analyst_estimates"
+    assert authenticated_public_request_family("POST", path) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/_api/market-stock-analysis/estimate/other/5269",
+        "/_api/market-stock-analysis/analysis/5269/sector",
+        "/_api/market-stock-analysis/estimate/history/x",
+    ],
+)
+def test_analyst_estimate_family_rejects_lookalike_paths(path):
+    assert authenticated_public_request_family("GET", path) is None
+
+
 @respx.mock
 async def test_get_public_bypasses_authenticated_session_reuse():
     active = SessionMaterial((), "sentinel-token")

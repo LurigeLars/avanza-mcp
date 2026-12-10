@@ -99,6 +99,41 @@ class AnalysisPoint(AvanzaModel):
     date: str | None = None
 
 
+EstimateSection = Literal[
+    "stockKeyRatiosByYear",
+    "stockKeyRatiosByQuarterQuarter",
+    "stockKeyRatiosByQuarterTTM",
+    "companyKeyRatiosByYear",
+    "companyKeyRatiosByQuarterQuarter",
+    "companyKeyRatiosByQuarterTTM",
+    "dividendsByYear",
+    "companyFinancialsByYear",
+    "companyFinancialsByQuarterQuarter",
+    "companyFinancialsByQuarterTTM",
+]
+
+
+class EstimatePoint(AvanzaModel):
+    """Reported value or consensus estimate; future periods carry only estimate."""
+
+    reportPeriod: str | None = None
+    financialYear: int
+    value: float | None = None
+    estimate: float | None = None
+    onlyEstimate: bool | None = None
+    date: str | None = None
+
+
+class EstimatePage(BaseModel):
+    """One named metric in one estimate section, without sibling series."""
+
+    selection: str
+    metric: str
+    available_metrics: list[str]
+    data: dict[str, dict[str, list[EstimatePoint] | None] | None]
+    pagination: PageMetadata
+
+
 class AnalysisPage(BaseModel):
     """One named metric in one selected section, without sibling series or summaries."""
 

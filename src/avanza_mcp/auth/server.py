@@ -21,7 +21,9 @@ from .. import (
 )
 from ..client.base import AvanzaClient
 from ..client.exceptions import AvanzaAuthError, AvanzaError
-from ..models.common import OrderBookId
+from ..models.common import Limit, Offset, OrderBookId
+from ..models.contracts import EstimatePage, EstimateSection, MetricName
+from ..tools._helpers import analysis_page
 from ..services.market_data_service import MarketDataService
 from ..models.account import (
     Accounts,
@@ -303,6 +305,59 @@ def create_auth_server(broker: AuthProcessBroker | None = None) -> FastMCP:
             if key in quote:
                 result[key] = quote[key]
         return result
+
+    @server.tool(annotations=_READ_TOOL)
+    async def get_analyst_consensus(
+        ctx: Context,
+        order_book_id: OrderBookId,
+        history_limit: Annotated[int, Field(ge=0, le=100)] = 0,
+    ) -> dict[str, Any]:
+        """Get analyst recommendation counts and low/average/high price targets.
+
+        Null means Avanza has no consensus for the stock. Price targets carry no
+        currency field. history_limit > 0 adds up to that many earlier snapshots
+        per list in upstream order, with total counts. Requires an Avanza login.
+        """
+        try:
+            consensus = await MarketDataService(
+                ctx.lifespan_context["client"]
+            ).get_analyst_consensus(order_book_id, history_limit)
+        except AvanzaAuthError:
+            raise ToolError(
+                "AVANZA_AUTH_REQUIRED: Call connect_avanza, complete BankID locally, then retry."
+            ) from None
+        except (AvanzaError, TypeError, ValueError):
+            raise ToolError("Avanza could not provide analyst consensus.") from None
+        return {"orderBookId": order_book_id, **consensus}
+
+    @server.tool(annotations=_READ_TOOL)
+    async def get_stock_estimates(
+        ctx: Context,
+        order_book_id: OrderBookId,
+        metric: MetricName,
+        selection: EstimateSection = "stockKeyRatiosByYear",
+        offset: Offset = 0,
+        limit: Limit = 20,
+    ) -> EstimatePage:
+        """Page one metric with reported values and analyst estimates for coming periods.
+
+        Same sections and metric names as get_stock_analysis, get_dividends and
+        get_company_financials; future periods carry estimate instead of value.
+        available_metrics lists the section's names. Requires an Avanza login.
+        """
+        try:
+            analysis = await MarketDataService(
+                ctx.lifespan_context["client"]
+            ).get_stock_estimates(order_book_id, selection)
+        except AvanzaAuthError:
+            raise ToolError(
+                "AVANZA_AUTH_REQUIRED: Call connect_avanza, complete BankID locally, then retry."
+            ) from None
+        except (AvanzaError, TypeError, ValueError):
+            raise ToolError("Avanza could not provide stock estimates.") from None
+        return analysis_page(
+            analysis, selection, metric, offset, limit, EstimatePage
+        )
 
     @server.tool(annotations=_READ_TOOL)
     async def get_accounts() -> Accounts:

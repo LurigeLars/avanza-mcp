@@ -296,7 +296,7 @@ fabricate realtime status.
 <details>
 <summary><strong>Current tool catalog</strong></summary>
 
-The current source-checkout surface contains 58 tools: 37 market-data tools and 21
+The current source-checkout surface contains 60 tools: 37 market-data tools and 23
 reviewed authenticated/session tools (including `tool_usage`).
 
 ### Market data
@@ -346,7 +346,8 @@ reviewed authenticated/session tools (including `tool_usage`).
 The reviewed authenticated/session surface contains:
 
 `connect_avanza`, `disconnect_avanza`, `get_auth_status`,
-`get_execution_quote`, `get_accounts`, `get_holdings`,
+`get_execution_quote`, `get_analyst_consensus`, `get_stock_estimates`,
+`get_accounts`, `get_holdings`,
 `get_transactions`, `download_contract_notes`, `sync_trade_archive`,
 `read_trade_archive`, `get_watchlists`, `get_price_alerts`,
 `get_portfolio_insights`, `get_portfolio_snapshot`,
