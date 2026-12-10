@@ -41,6 +41,25 @@ jobs:
       - name: Run unit tests
         run: uv run --locked pytest tests/unit -v
 
+      - name: Verify the native Linux credential store in a disposable session
+        if: matrix.python-version == '3.14'
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring
+          fixture="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture"' EXIT
+          export HOME="$fixture" XDG_RUNTIME_DIR="$fixture/run" XDG_DATA_HOME="$fixture/data"
+          export AVANZA_NATIVE_STORE_FIXTURE=1
+          mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
+          unset DBUS_SESSION_BUS_ADDRESS
+          .venv/bin/python tests/linux_keyring_smoke.py
+          timeout 45s dbus-run-session -- bash -ec '
+            printf "%s\n" "synthetic-keyring-unlock" | gnome-keyring-daemon --unlock --components=secrets > /dev/null
+            .venv/bin/python tests/linux_keyring_smoke.py
+          '
+
       - name: Run public gateway tests
         run: node --test tests/gateway/*.test.mjs
 
